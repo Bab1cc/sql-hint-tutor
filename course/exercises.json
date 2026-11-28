@@ -1,0 +1,58 @@
+[
+  {
+    "id": "cheap-products",
+    "title": "Cheap products",
+    "lesson": "01_select_where.md",
+    "question": "List the name and price of every product that costs less than $50, from the cheapest to the most expensive.",
+    "solution": "SELECT name, price FROM products WHERE price < 50 ORDER BY price",
+    "order_matters": true
+  },
+  {
+    "id": "chicago-customers",
+    "title": "Customers in Chicago",
+    "lesson": "01_select_where.md",
+    "question": "List the names of all customers who live in Chicago.",
+    "solution": "SELECT name FROM customers WHERE city = 'Chicago'",
+    "order_matters": false
+  },
+  {
+    "id": "orders-with-names",
+    "title": "Who placed each order?",
+    "lesson": "02_joins.md",
+    "question": "For every order, show the order id and the name of the customer who placed it.",
+    "solution": "SELECT o.id, c.name FROM orders o JOIN customers c ON c.id = o.customer_id",
+    "order_matters": false
+  },
+  {
+    "id": "customers-without-orders",
+    "title": "Customers who never ordered",
+    "lesson": "02_joins.md",
+    "question": "List the names of customers who have never placed an order.",
+    "solution": "SELECT c.name FROM customers c LEFT JOIN orders o ON o.customer_id = c.id WHERE o.id IS NULL",
+    "order_matters": false
+  },
+  {
+    "id": "orders-per-customer",
+    "title": "Orders per customer",
+    "lesson": "03_group_by.md",
+    "question": "For every customer who has placed at least one order, show their name and how many orders they placed.",
+    "solution": "SELECT c.name, COUNT(*) FROM customers c JOIN orders o ON o.customer_id = c.id GROUP BY c.id, c.name",
+    "order_matters": false
+  },
+  {
+    "id": "revenue-per-product",
+    "title": "Revenue per product",
+    "lesson": "03_group_by.md",
+    "question": "For every product that was sold, show its name and the total revenue (quantity times price), highest revenue first.",
+    "solution": "SELECT p.name, SUM(oi.quantity * p.price) AS revenue FROM order_items oi JOIN products p ON p.id = oi.product_id GROUP BY p.id, p.name ORDER BY revenue DESC",
+    "order_matters": true
+  },
+  {
+    "id": "frequent-customers",
+    "title": "Frequent customers",
+    "lesson": "03_group_by.md",
+    "question": "List the names of customers who placed more than two orders.",
+    "solution": "SELECT c.name FROM customers c JOIN orders o ON o.customer_id = c.id GROUP BY c.id, c.name HAVING COUNT(*) > 2",
+    "order_matters": false
+  }
+]

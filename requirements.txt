@@ -1,0 +1,6 @@
+pytest
+python-dotenv
+openai
+fastapi
+uvicorn
+httpx
