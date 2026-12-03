@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "uvicorn", "tutor.api:create_app", "--factory", "--reload"],
+      "port": 8000
+    }
+  ]
+}
