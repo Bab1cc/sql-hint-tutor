@@ -6,8 +6,8 @@ from tutor.checker import CheckResult
 from tutor.database import create_database
 from tutor.exercises import Exercise, load_exercises
 from tutor.hint import (
-    LEVEL_INSTRUCTIONS, MAX_LEVEL, SYSTEM_PROMPT, HintTutor,
-    build_search_query, build_user_prompt, describe_schema,
+    LEVEL_INSTRUCTIONS, MAX_ATTEMPTS, MAX_LEVEL, RETRY_NOTE, SYSTEM_PROMPT, HintTutor,
+    build_search_query, build_user_prompt, describe_schema, fallback_hint,
 )
 from tutor.llm import FakeLLM
 from tutor.retrieval import BM25Index, Chunk, load_chunks
@@ -215,3 +215,48 @@ def test_unknown_exercise(index, exercises):
     tutor, _ = make_tutor(index, exercises)
     with pytest.raises(KeyError):
         tutor.reply("no-such-exercise", WRONG_JOIN)
+
+
+# --- guard: retry and fallback (step 6) ---
+
+LEAK = f"Just write `{EXERCISE.solution}`."
+LEAK_BLOCK = "Start with:\n```sql\nSELECT c.name\n```"
+
+
+def test_safe_first_draft_is_used(index, exercises):
+    tutor, llm = make_tutor(index, exercises, ["Which customers can a JOIN return?"])
+    reply = tutor.reply("customers-without-orders", WRONG_JOIN)
+    assert (reply.hint, reply.rejected, reply.fallback) == (
+        "Which customers can a JOIN return?", (), False)
+    assert len(llm.calls) == 1
+    assert "rejected" not in llm.calls[0]["user"]
+
+
+def test_leaking_draft_is_replaced_by_a_new_one(index, exercises):
+    tutor, llm = make_tutor(index, exercises, [LEAK, "Think about customers with no match."])
+    reply = tutor.reply("customers-without-orders", WRONG_JOIN)
+    assert reply.hint == "Think about customers with no match."
+    assert reply.rejected == ("solves",)
+    assert reply.fallback is False
+    assert len(llm.calls) == 2
+    assert llm.calls[1]["user"] == llm.calls[0]["user"] + RETRY_NOTE
+
+
+def test_fallback_when_every_draft_leaks(index, exercises):
+    tutor, llm = make_tutor(index, exercises, [LEAK, LEAK_BLOCK])
+    reply = tutor.reply("customers-without-orders", WRONG_JOIN)
+    assert reply.rejected == ("solves", "code_block")
+    assert reply.fallback is True
+    assert reply.hint == fallback_hint([Chunk("02_joins.md", reply.sources[0], "")])
+    assert reply.sources[0] in reply.hint
+    assert len(llm.calls) == MAX_ATTEMPTS
+
+
+def test_fallback_without_sections():
+    assert "lesson" in fallback_hint([])
+    assert "```" not in fallback_hint([])
+
+
+def test_fallback_hint_names_the_first_section():
+    assert fallback_hint(SECTIONS) == (
+        'Read the lesson section "LEFT JOIN" again and compare its example with your query.')

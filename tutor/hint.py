@@ -9,9 +9,15 @@ from dataclasses import dataclass
 from tutor.checker import check_answer
 from tutor.database import create_database
 from tutor.exercises import get_exercise
+from tutor.guard import check_hint
 
 MAX_LEVEL = 3
 NO_LLM_KINDS = {"correct", "not_select"}   # the checker's message is already the answer
+MAX_ATTEMPTS = 2                           # LLM calls per hint before the fallback is used
+RETRY_NOTE = """
+
+# Your previous hint was rejected
+It showed SQL from the solution. Write a new hint with no SQL code at all, only words."""
 
 SYSTEM_PROMPT = """\
 You are a patient SQL tutor for beginners. A student is working on an exercise \
@@ -46,6 +52,8 @@ class TutorReply:
     message: str            # the checker's factual message
     hint: str               # what the student sees ("" when no hint was needed)
     sources: tuple = ()     # headings of the lesson sections given to the LLM
+    rejected: tuple = ()    # guard reasons for every draft that was not shown
+    fallback: bool = False  # True when every draft was rejected
 
 
 def describe_schema(conn):
@@ -70,42 +78,11 @@ def build_search_query(exercise, student_sql, check):
 
 def build_user_prompt(exercise, student_sql, check, sections, level, previous_hints, schema):
     """Everything the LLM needs for one hint, as clearly labelled sections."""
-    # TODO 3: return one string in exactly this layout (<...> are the values):
-    #
-    # # Exercise
-    # <exercise.question>
-    #
-    # # Tables
-    # <schema>
-    #
-    # # Student's query
-    # ```sql
-    # <student_sql, stripped>
-    # ```
-    #
-    # # What the checker found
-    # <check.message>
-    #
-    # # Reference solution (secret, never show it)
-    # ```sql
-    # <exercise.solution>
-    # ```
-    #
-    # # Lesson sections
-    # <chunk.text of every section, joined with "\n\n", or "(no matching sections)">
-    #
-    # # Hints already given
-    # <"1. first hint\n2. second hint", or "(none)">
-    #
-    # # Your task
-    # Hint level <level> of <MAX_LEVEL>. <LEVEL_INSTRUCTIONS[level]>
-    #
-    # Tip: build lesson_text and given first, then one f"""...""" string.
-    # The text must end right after the instruction, with no "\n" at the end.
     lesson_text = "\n\n".join(chunk.text for chunk in sections) or "(no matching sections)"
-    given = "\n".join(
-        f"{number}. {hint}" for number, hint in enumerate(previous_hints, start=1)
-    ) or "(none)"
+    if previous_hints:
+        given = "\n".join(f"{i}. {hint}" for i, hint in enumerate(previous_hints, start=1))
+    else:
+        given = "(none)"
 
     return f"""\
 # Exercise
@@ -137,6 +114,14 @@ def build_user_prompt(exercise, student_sql, check, sections, level, previous_hi
 Hint level {level} of {MAX_LEVEL}. {LEVEL_INSTRUCTIONS[level]}"""
 
 
+def fallback_hint(sections):
+    """A safe hint written without the LLM, used when every draft leaked."""
+    if sections:
+        return (f'Read the lesson section "{sections[0].heading}" again and compare '
+                "its example with your query.")
+    return "Read the lesson for this exercise again and compare its examples with your query."
+
+
 class HintTutor:
     def __init__(self, llm, index, exercises):
         self.llm = llm
@@ -150,16 +135,6 @@ class HintTutor:
 
     def reply(self, exercise_id, student_sql, level=1, previous_hints=()):
         """Checks the answer and, if it's wrong, asks the LLM for a hint."""
-        # TODO 5:
-        # 1. level not in LEVEL_INSTRUCTIONS -> ValueError("Hint level must be 1 to 3, got 4")
-        #    (use MAX_LEVEL); this happens before anything else, so no LLM call is made
-        # 2. exercise = get_exercise(...), check = check_answer(...)
-        # 3. check.kind in NO_LLM_KINDS -> TutorReply(check.correct, check.kind, 0, check.message, "")
-        # 4. search: build_search_query, then self.index.search(query, top_k=2, lesson=exercise.lesson)
-        #    -> keep only the chunks (search returns (chunk, score) pairs)
-        # 5. prompt = build_user_prompt(...), hint = self.llm.complete(SYSTEM_PROMPT, prompt)
-        # 6. return TutorReply(False, check.kind, level, check.message, hint,
-        #                      tuple of the chunk headings)
         if level not in LEVEL_INSTRUCTIONS:
             raise ValueError(f"Hint level must be 1 to {MAX_LEVEL}, got {level}")
 
@@ -172,12 +147,24 @@ class HintTutor:
         results = self.index.search(query, top_k=2, lesson=exercise.lesson)
         sections = [chunk for chunk, _ in results]
 
-        prompt = build_user_prompt(exercise, student_sql, check, sections, level,
-                                   previous_hints, self.schema)
-        hint = self.llm.complete(SYSTEM_PROMPT, prompt)
-
+        prompt = build_user_prompt(exercise, student_sql, check, sections,
+                                   level, list(previous_hints), self.schema)
+        hint, rejected, fallback = self.safe_hint(exercise, student_sql, prompt, sections)
         return TutorReply(False, check.kind, level, check.message, hint,
-                          tuple(chunk.heading for chunk in sections))
+                          tuple(chunk.heading for chunk in sections), rejected, fallback)
+
+    def safe_hint(self, exercise, student_sql, prompt, sections):
+        """Asks the LLM up to MAX_ATTEMPTS times for a hint that passes the guard.
+        Returns (hint, tuple of rejected reasons, whether the fallback was used)."""
+        rejected = []
+        for _ in range(MAX_ATTEMPTS):
+            text = prompt + RETRY_NOTE if rejected else prompt
+            hint = self.llm.complete(SYSTEM_PROMPT, text)
+            verdict = check_hint(hint, exercise, student_sql)
+            if verdict.safe:
+                return hint, tuple(rejected), False
+            rejected.append(verdict.reason)
+        return fallback_hint(sections), tuple(rejected), True
 
 
 if __name__ == "__main__":
@@ -202,6 +189,8 @@ if __name__ == "__main__":
                 if not reply.hint:
                     break
                 print(f"Lesson sections: {', '.join(reply.sources)}\n")
+            if reply.rejected:
+                print(f"(guard rejected: {', '.join(reply.rejected)})")
             print(f"Hint {level}: {reply.hint}\n")
             hints.append(reply.hint)
     except (LLMError, KeyError, ValueError) as error:
