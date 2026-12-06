@@ -1,10 +1,11 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from tutor.api import LLM_DOWN, create_app
+from tutor.api import LLM_DOWN, TOO_MANY, create_app
 from tutor.exercises import load_exercises
 from tutor.hint import HintTutor
 from tutor.llm import FakeLLM, LLMError
+from tutor.ratelimit import RateLimiter
 from tutor.retrieval import BM25Index, load_chunks
 
 WRONG_JOIN = "SELECT c.name FROM customers c JOIN orders o ON o.customer_id = c.id"
@@ -34,9 +35,9 @@ def exercises():
 
 @pytest.fixture
 def make_client(index, exercises):
-    def make(llm=None):
+    def make(llm=None, limiter=None):
         llm = llm or FakeLLM(["Which customers can a JOIN return?"])
-        return TestClient(create_app(HintTutor(llm, index, exercises))), llm
+        return TestClient(create_app(HintTutor(llm, index, exercises), limiter)), llm
     return make
 
 
@@ -179,3 +180,49 @@ def test_check_still_works_when_llm_is_down(make_client, exercises):
     client, _ = make_client(BrokenLLM())
     response = client.post(f"/exercises/{exercises[0].id}/check", json={"sql": exercises[0].solution})
     assert response.json()["correct"] is True
+
+
+# --- page, schema and rate limit (step 9) ---
+
+def test_home_page(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "<title>SQL Hint Tutor</title>" in response.text
+
+
+def test_schema(client):
+    response = client.get("/schema")
+    assert response.status_code == 200
+    assert response.json() == {"tables": [
+        "customers(id, name, city)",
+        "products(id, name, price)",
+        "orders(id, customer_id, order_date)",
+        "order_items(order_id, product_id, quantity)",
+    ]}
+
+
+def test_hint_limit_returns_429_and_costs_nothing(make_client):
+    client, llm = make_client(limiter=RateLimiter(1, 3600))
+    url = "/exercises/customers-without-orders/hint"
+    assert client.post(url, json={"sql": WRONG_JOIN}).status_code == 200
+    response = client.post(url, json={"sql": WRONG_JOIN})
+    assert response.status_code == 429
+    assert response.json() == {"detail": TOO_MANY}
+    assert int(response.headers["retry-after"]) > 0
+    assert len(llm.calls) == 1
+
+
+def test_check_is_not_limited(make_client, exercises):
+    client, _ = make_client(limiter=RateLimiter(1, 3600))
+    url = f"/exercises/{exercises[0].id}/check"
+    for _ in range(3):
+        assert client.post(url, json={"sql": exercises[0].solution}).status_code == 200
+
+
+def test_invalid_hint_request_does_not_use_the_limit(make_client):
+    client, _ = make_client(limiter=RateLimiter(1, 3600))
+    url = "/exercises/customers-without-orders/hint"
+    assert client.post(url, json={"sql": WRONG_JOIN, "level": 9}).status_code == 422
+    assert client.post("/exercises/nope/hint", json={"sql": WRONG_JOIN}).status_code == 404
+    assert client.post(url, json={"sql": WRONG_JOIN}).status_code == 200

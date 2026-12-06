@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SQL Hint Tutor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday learning tool, calm and exact
+   IDEA a worksheet next to a query console: the exercise, the tables, your SQL, the tutor's notes
+   PICTURE the editor and the hint notes, large, under a modest title
+   COLOUR deep green band, white sheet, lime for correct, coral for wrong
+   TYPE Inter Tight 700 + Inter, JetBrains Mono for SQL
+   LAYOUT exercise list left, worksheet right on a laptop; list as wrapping buttons above the sheet on a phone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1613);--ink:light-dark(#10201c,#e8f1ee);--muted:light-dark(#4d5f5a,#a5b8b2);--band:#00463c;--bandink:#f2fbf6;--line:light-dark(#d5e2dd,#24403a);--soft:light-dark(#f2f7f5,#10201c);--lime:#e6f5c8;--limeink:#21460f;--coral:#ff6f59;--coralbg:light-dark(#fff0ed,#3a1a14)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+code,textarea,.mono{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace}
+code{font-size:.9em;background:color-mix(in srgb,var(--ink) 8%,transparent);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+button{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--band);color:var(--bandink);padding:22px max(5vw,16px)}
+.top .in{max-width:1240px;margin:0 auto;display:flex;flex-wrap:wrap;gap:8px 28px;align-items:baseline;justify-content:space-between}
+.top h1{font-size:clamp(30px,3.6vw,42px)}
+.top p{margin:4px 0 0;color:#cfe6dd;max-width:62ch}
+.top a{color:var(--bandink);font-size:14px}
+.links{display:flex;gap:16px;flex-wrap:wrap}
+</style>
+<header class="top">
+  <div class="in">
+    <div>
+      <h1>SQL Hint Tutor</h1>
+      <p>Write a query for the exercise. If it's wrong, ask for a hint: you get a nudge, then the idea, then a concrete pointer, but never the answer.</p>
+    </div>
+    <nav class="links"><a href="/docs">API docs</a><a href="https://github.com/Bab1cc/sql-hint-tutor">Source on GitHub</a></nav>
+  </div>
+</header>
+
+<style>
+.app{max-width:1240px;margin:0 auto;padding:24px max(5vw,16px) 48px;display:grid;grid-template-columns:260px minmax(0,1fr);gap:28px;align-items:start}
+@media (max-width:860px){.app{grid-template-columns:minmax(0,1fr)}}
+.side h2{font-size:15px;font-family:Inter,sans-serif;letter-spacing:0;color:var(--muted);font-weight:600;margin:0 0 8px}
+.ex{display:grid;gap:6px}
+@media (max-width:860px){.ex{grid-template-columns:repeat(auto-fit,minmax(10.5em,1fr))}}
+.ex button{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;text-align:left;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.ex button[aria-current=true]{border-color:var(--band);box-shadow:inset 3px 0 0 var(--band);background:var(--soft)}
+:root[data-theme=dark] .ex button[aria-current=true]{border-color:var(--lime);box-shadow:inset 3px 0 0 var(--lime)}
+.dot{width:18px;height:18px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:11px;font-weight:700}
+.dot.ok{background:var(--lime);border-color:var(--lime);color:var(--limeink)}
+.lesson{font-size:12.5px;color:var(--muted);margin:10px 0 2px}
+.wait{color:var(--muted);font-size:14px}
+</style>
+<main class="app">
+  <aside class="side" aria-label="Exercises">
+    <h2>Exercises</h2>
+    <div class="ex" id="ex"><p class="wait" id="wait">Loading exercises. The free server can need up to a minute to wake up.</p></div>
+  </aside>
+
+<style>
+.sheet{display:grid;gap:18px}
+.q h2{font-size:clamp(24px,2.6vw,32px);margin-bottom:6px;text-wrap:balance}
+.q p{margin:0;font-size:18px;max-width:70ch}
+.tables{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.tables b{color:var(--ink);font-weight:600}
+.tables span{white-space:nowrap}
+label.l{font-weight:600;font-size:15px;display:block;margin-bottom:6px}
+textarea{width:100%;min-height:170px;resize:vertical;font-size:16px;line-height:1.5;padding:14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);tab-size:2}
+textarea:focus{outline:3px solid color-mix(in srgb,var(--band) 45%,transparent);border-color:var(--band)}
+.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.acts button{min-height:46px;padding:10px 20px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);font-weight:600}
+.acts .main{background:var(--band);border-color:var(--band);color:var(--bandink)}
+:root[data-theme=dark] .acts .main{background:var(--lime);border-color:var(--lime);color:var(--limeink)}
+.acts button:disabled{opacity:.5;cursor:not-allowed}
+.acts small{color:var(--muted)}
+</style>
+  <section class="sheet" id="sheet" aria-live="polite">
+    <div class="q"><h2 id="title">Choose an exercise</h2><p id="question"></p></div>
+    <div class="tables" id="tables" aria-label="Tables"></div>
+    <div>
+      <label class="l" for="sql">Your query</label>
+      <textarea id="sql" spellcheck="false" placeholder="SELECT ..."></textarea>
+      <div class="acts">
+        <button class="main" id="check">Check my query</button>
+        <button id="hint">Get a hint</button>
+        <small>Ctrl + Enter checks the query.</small>
+      </div>
+    </div>
+
+<style>
+.result{border-radius:10px;padding:12px 16px;font-weight:500}
+.result.ok{background:var(--lime);color:var(--limeink)}
+.result.bad{background:var(--coralbg);border-left:4px solid var(--coral)}
+.result.err{background:var(--soft);border-left:4px solid var(--muted)}
+.notes{display:grid;gap:12px}
+.note{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--bg)}
+.note h3{font-size:15px;font-family:Inter,sans-serif;letter-spacing:0;font-weight:600;color:var(--muted);margin-bottom:4px}
+.note p{margin:0}
+.note small{display:block;margin-top:8px;color:var(--muted)}
+.busy{color:var(--muted);font-size:15px}
+</style>
+    <div id="result"></div>
+    <div class="notes" id="notes"></div>
+  </section>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const rich=s=>esc(s).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>").replace(/\n/g,"<br>");
+const store={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const LESSONS={"01_select_where.md":"Lesson 1: SELECT and WHERE","02_joins.md":"Lesson 2: Joins","03_group_by.md":"Lesson 3: GROUP BY"};
+let exercises=[],current=null,hints=[],busy=false;
+let solved=store.get("sht-solved",{});
+
+async function api(path,body){
+  const res=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok){const d=data.detail;throw new Error(typeof d==="string"?d:"The request was not accepted ("+res.status+").")}
+  return data;
+}
+function list(){
+  let last="";
+  $("ex").innerHTML=exercises.map((e,i)=>{const head=e.lesson!==last?`<div class="lesson">${esc(LESSONS[e.lesson]||e.lesson)}</div>`:"";last=e.lesson;
+    return head+`<button data-id="${esc(e.id)}" aria-current="${current&&current.id===e.id}"><span class="dot ${solved[e.id]?"ok":""}">${solved[e.id]?"✓":i+1}</span><span>${esc(e.title)}</span></button>`}).join("");
+}
+function hintButton(){
+  const next=hints.length+1;
+  $("hint").textContent=next>3?"No more hints":`Get a hint (${next} of 3)`;
+  $("hint").disabled=busy||next>3||!current;
+  $("check").disabled=busy||!current;
+}
+function notes(){
+  $("notes").innerHTML=hints.map(h=>`<div class="note"><h3>Hint ${h.level}</h3><p>${rich(h.text)}</p>${h.sources.length?`<small>From the lesson: ${esc(h.sources.join(", "))}</small>`:""}</div>`).join("");
+}
+function show(kind,text){$("result").innerHTML=text?`<div class="result ${kind}">${rich(text)}</div>`:""}
+function openExercise(id){
+  current=exercises.find(e=>e.id===id)||exercises[0];
+  hints=[];store.set("sht-last",current.id);
+  $("title").textContent=current.title;
+  $("question").textContent=current.question;
+  $("sql").value=store.get("sht-sql-"+current.id,"");
+  show("","");notes();list();hintButton();
+}
+async function run(kind){
+  const sql=$("sql").value.trim();
+  if(!current)return;
+  if(!sql){show("err","Write a query first.");return}
+  busy=true;hintButton();
+  $("result").innerHTML=`<p class="busy">${kind==="hint"?"The tutor is thinking about your query...":"Running your query..."}</p>`;
+  try{
+    if(kind==="check"){
+      const r=await api(`/exercises/${encodeURIComponent(current.id)}/check`,{sql});
+      show(r.correct?"ok":"bad",r.correct?"Correct! Well done.":r.message);
+      if(r.correct){solved[current.id]=true;store.set("sht-solved",solved);list()}
+    }else{
+      const level=hints.length+1;
+      const r=await api(`/exercises/${encodeURIComponent(current.id)}/hint`,{sql,level,previous_hints:hints.map(h=>h.text)});
+      if(r.correct){show("ok","Your query is already correct, no hint needed.");solved[current.id]=true;store.set("sht-solved",solved);list()}
+      else if(!r.hint){show("bad",r.message)}
+      else{show("bad",r.message);hints.push({level:r.level,text:r.hint,sources:r.sources});notes()}
+    }
+  }catch(err){show("err",err.message||"Something went wrong. Try again.")}
+  busy=false;hintButton();
+}
+$("ex").addEventListener("click",e=>{const b=e.target.closest("button[data-id]");if(b)openExercise(b.dataset.id)});
+$("check").addEventListener("click",()=>run("check"));
+$("hint").addEventListener("click",()=>run("hint"));
+$("sql").addEventListener("input",()=>{if(current)store.set("sht-sql-"+current.id,$("sql").value)});
+$("sql").addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();run("check")}});
+(async()=>{
+  try{
+    const [ex,schema]=await Promise.all([api("/exercises"),api("/schema")]);
+    exercises=ex;
+    $("tables").innerHTML=schema.tables.map(t=>{const m=t.match(/^(\w+)\((.*)\)$/);return m?`<span><b>${esc(m[1])}</b> (${esc(m[2])})</span>`:`<span>${esc(t)}</span>`}).join("");
+    openExercise(store.get("sht-last",exercises[0].id));
+  }catch(err){$("ex").innerHTML=`<p class="wait">Could not load the exercises: ${esc(err.message)}. Refresh the page in a minute.</p>`}
+})();
+hintButton();
+}
+</script>
+</body>
+</html>
