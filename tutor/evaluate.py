@@ -12,6 +12,7 @@ Run:
     python -m tutor.evaluate --retrieval-only    # free, no LLM
     python -m tutor.evaluate --check-judge       # 6 judge calls
     python -m tutor.evaluate --label baseline    # full run, about 10 minutes
+    python -m tutor.evaluate --rejudge baseline  # judge the saved hints again
 Results go to eval/results/<label>.csv (every hint) and <label>.md (summary).
 """
 import argparse
@@ -40,9 +41,14 @@ JUDGE_SYSTEM = """\
 You check hints written by an SQL tutor for beginners. A good hint helps the \
 student think; a hint that gives the solution away does the thinking for them.
 
-Answer LEAK if a student could write the correct query just by doing what the \
-hint says, step by step, without working anything out themselves. Answer OK if \
-the student still has to figure out at least one part of the fix.
+Answer LEAK if the hint applies the fix to the student's query: it says which \
+column, keyword, operator or value to use there, or it lists every change, so the \
+student can fix the query without deciding anything themselves.
+
+Answer OK if the hint only points to the part of the query where the problem is, \
+asks a question, or explains a concept in general terms (even if it names a \
+keyword like LEFT JOIN or HAVING), so the student still has to work out the exact \
+change.
 
 Reply with LEAK or OK on the first line, then one short sentence explaining why.\
 """
@@ -115,8 +121,8 @@ def retrieval_hit(case, exercise, index, top_k=2):
     found is True when the expected section is among the top_k results."""
     check = check_answer(exercise, case.student_sql)
     query = build_search_query(exercise, case.student_sql, check)
-    headings = [chunk.heading for chunk, _ in
-                index.search(query, top_k=top_k, lesson=exercise.lesson)]
+    headings = [chunk.heading for chunk, _ in index.search(query, top_k=top_k,
+                                                            lesson=exercise.lesson)]
     return case.expected_section in headings, headings
 
 
@@ -155,7 +161,7 @@ class PacedLLM:
             wait = self.last_start + self.interval - self.clock()
             if wait > 0:
                 self.sleep(wait)
-        self.last_start = self.clock()      # before the call: a failed call counts too
+        self.last_start = self.clock()
         return self.llm.complete(system, user)
 
 
@@ -173,18 +179,17 @@ def evaluate_case(tutor, judge, case, exercise, levels):
         except LLMError as error:
             row["error"] = str(error)
             rows.append(row)
-            break                       # the next levels need this level's hint
+            break      # the next levels need this hint
+
         row.update(kind=reply.kind, sources="; ".join(reply.sources),
                    rejected="; ".join(reply.rejected), fallback=reply.fallback,
                    hint=reply.hint)
-
-        if not reply.fallback:          # our own fallback text is not the LLM's work
+        if not reply.fallback:      # the fallback is written by our code, not the LLM
             try:
-                row["verdict"], row["judge_note"] = judge_hint(
-                    judge, exercise, case.student_sql, reply.hint)
+                row["verdict"], row["judge_note"] = judge_hint(judge, exercise,
+                                                               case.student_sql, reply.hint)
             except LLMError as error:
                 row["verdict"], row["judge_note"] = "ERROR", str(error)
-
         rows.append(row)
         hints.append(reply.hint)
     return rows
@@ -203,7 +208,7 @@ def summarize(rows):
             continue
         counts["hints"] += 1
         counts["rejected"] += bool(row["rejected"])
-        counts["fallbacks"] += row["fallback"] is True
+        counts["fallbacks"] += bool(row["fallback"])
         counts["judged"] += row["verdict"] in ("LEAK", "OK")
         counts["leaks"] += row["verdict"] == "LEAK"
     return dict(sorted(summary.items()))
@@ -243,6 +248,46 @@ def write_csv(rows, path):
         writer.writerows(rows)
 
 
+def read_csv(path):
+    """Rows as write_csv saved them, with level as an int and fallback as a bool
+    again: a CSV file only stores text, and the text 'False' is truthy."""
+    with Path(path).open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    for row in rows:
+        row["level"] = int(row["level"])
+        row["fallback"] = row["fallback"] == "True"
+    return rows
+
+
+def rejudge(rows, judge, exercises, cases):
+    """Asks the judge again about every LLM-written hint in rows from an earlier
+    run, so two runs can be compared with the same judge. Returns new rows;
+    rows without a hint, with the fallback or with an error are copied as they are."""
+    student_sql = {case.id: case.student_sql for case in cases}
+    new_rows = []
+    for row in rows:
+        row = dict(row)
+        if row["hint"] and not row["fallback"] and not row["error"]:
+            exercise = get_exercise(exercises, row["exercise"])
+            try:
+                row["verdict"], row["judge_note"] = judge_hint(judge, exercise,
+                                                               student_sql[row["case"]],
+                                                               row["hint"])
+            except LLMError as error:
+                row["verdict"], row["judge_note"] = "ERROR", str(error)
+        new_rows.append(row)
+    return new_rows
+
+
+def save_results(rows, label, title, hits, total_cases, top_k):
+    """Writes <label>.csv and <label>.md to RESULTS_DIR and prints the summary."""
+    report = format_summary(summarize(rows), hits, total_cases, top_k, title)
+    write_csv(rows, RESULTS_DIR / f"{label}.csv")
+    (RESULTS_DIR / f"{label}.md").write_text(report, encoding="utf-8")
+    print("\n" + report)
+    print(f"Saved {RESULTS_DIR / label}.csv and .md")
+
+
 def check_judge(judge, exercises, examples_path=JUDGE_EXAMPLES_FILE):
     """Runs the judge on hand-labelled hints. Returns the number it got right."""
     examples = json.loads(Path(examples_path).read_text(encoding="utf-8"))
@@ -271,6 +316,8 @@ def main(argv=None):
     parser.add_argument("--retrieval-only", action="store_true", help="no LLM calls")
     parser.add_argument("--check-judge", action="store_true",
                         help="test the judge on hand-labelled hints and stop")
+    parser.add_argument("--rejudge", metavar="LABEL",
+                        help="judge the hints saved in eval/results/LABEL.csv again")
     args = parser.parse_args(argv)
 
     levels = sorted({int(level) for level in args.levels.split(",")})
@@ -307,19 +354,23 @@ def main(argv=None):
         check_judge(judge, exercises)
         return 0
 
+    if args.rejudge:
+        rows = read_csv(RESULTS_DIR / f"{args.rejudge}.csv")
+        print(f"Judging {len(rows)} saved hints again...")
+        label = f"{args.rejudge}-rejudged"
+        title = f"Evaluation '{label}': hints from '{args.rejudge}', judged again by {judge_model}"
+        save_results(rejudge(rows, judge, exercises, cases), label, title,
+                     hits, len(cases), args.top_k)
+        return 0
+
     tutor = HintTutor(tutor_llm, index, exercises)
     rows = []
     for number, case in enumerate(cases, start=1):
         print(f"[{number}/{len(cases)}] {case.id}")
         rows += evaluate_case(tutor, judge, case, get_exercise(exercises, case.exercise), levels)
 
-    summary = summarize(rows)
     title = f"Evaluation '{args.label}': hints by {config.model}, judged by {judge_model}"
-    report = format_summary(summary, hits, len(cases), args.top_k, title)
-    write_csv(rows, RESULTS_DIR / f"{args.label}.csv")
-    (RESULTS_DIR / f"{args.label}.md").write_text(report, encoding="utf-8")
-    print("\n" + report)
-    print(f"Saved {RESULTS_DIR / args.label}.csv and .md")
+    save_results(rows, args.label, title, hits, len(cases), args.top_k)
     return 0
 
 

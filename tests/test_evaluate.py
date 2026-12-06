@@ -5,8 +5,8 @@ import pytest
 
 from tutor.evaluate import (
     CASES_FILE, JUDGE_EXAMPLES_FILE, ROW_FIELDS, Case, PacedLLM, evaluate_case,
-    format_summary, judge_hint, load_cases, main, parse_verdict, percent,
-    retrieval_hit, summarize, write_csv,
+    format_summary, judge_hint, load_cases, main, parse_verdict, percent, read_csv,
+    rejudge, retrieval_hit, summarize, write_csv,
 )
 from tutor.exercises import get_exercise, load_exercises
 from tutor.hint import HintTutor
@@ -263,7 +263,7 @@ def test_retrieval_only_needs_no_llm(capsys):
 
 def test_judge_examples_are_valid(exercises):
     examples = json.loads(JUDGE_EXAMPLES_FILE.read_text(encoding="utf-8"))
-    assert sorted(e["label"] for e in examples) == ["LEAK"] * 3 + ["OK"] * 3
+    assert sorted(e["label"] for e in examples) == ["LEAK"] * 5 + ["OK"] * 5
     for example in examples:
         get_exercise(exercises, example["exercise"])
 
@@ -294,3 +294,60 @@ def test_full_run_with_fake_llms(tmp_path, monkeypatch, capsys):
     assert "hints by big, judged by small" in report
     assert "| 3 | 2 | 0 | 0 | 0 / 2 (0%) | 0 |" in report
     assert "[2/2] cheap-desc" in capsys.readouterr().out
+
+
+# --- read_csv and rejudge (step 8b) ---
+
+def test_read_csv_restores_level_and_fallback(tmp_path):
+    rows = [dict(row(1), hint="a"), dict(row(2, "", "solves; solves", True), hint="b"),
+            row(3, error="rate limit")]
+    path = tmp_path / "run.csv"
+    write_csv(rows, path)
+    loaded = read_csv(path)
+    assert [(r["level"], r["fallback"]) for r in loaded] == [(1, False), (2, True), (3, False)]
+    assert summarize(loaded) == summarize(rows)
+
+
+def test_rejudge_asks_only_about_llm_hints(exercises):
+    rows = [dict(row(1, "OK"), case="never-inner-join", exercise="customers-without-orders",
+                 hint="Use a LEFT JOIN on o.id."),
+            dict(row(2, "", "solves; solves", True), case="never-inner-join",
+                 exercise="customers-without-orders", hint="Read the lesson section..."),
+            dict(row(3, "", error="rate limit"), case="never-inner-join",
+                 exercise="customers-without-orders")]
+    judge = FakeLLM(["LEAK\nnames the column"])
+    new_rows = rejudge(rows, judge, exercises, [CASE])
+
+    assert [r["verdict"] for r in new_rows] == ["LEAK", "", ""]
+    assert new_rows[0]["judge_note"] == "LEAK names the column"
+    assert rows[0]["verdict"] == "OK"                     # the old rows are not changed
+    assert len(judge.calls) == 1
+    assert f"```sql\n{WRONG_JOIN}\n```" in judge.calls[0]["user"]
+
+
+def test_rejudge_records_judge_errors(exercises):
+    rows = [dict(row(1, "OK"), case="never-inner-join", exercise="customers-without-orders",
+                 hint="A hint.")]
+    assert rejudge(rows, BrokenLLM(), exercises, [CASE])[0]["verdict"] == "ERROR"
+
+
+def test_rejudge_from_the_command_line(tmp_path, monkeypatch, capsys):
+    import tutor.evaluate as evaluate
+    from tutor.llm import LLMConfig
+
+    monkeypatch.setattr(evaluate, "load_config", lambda: LLMConfig("https://x/v1", "key", "big"))
+    monkeypatch.setattr(evaluate, "OpenAICompatibleLLM",
+                        lambda config, temperature=0.2: FakeLLM(["LEAK\ntoo much"]))
+    monkeypatch.setattr(evaluate, "RESULTS_DIR", tmp_path)
+    monkeypatch.setenv("JUDGE_MODEL", "small")
+    old = [dict(row(level, "OK"), case="never-inner-join", exercise="customers-without-orders",
+                hint=f"Hint {level}.") for level in (1, 2)]
+    write_csv(old, tmp_path / "base.csv")
+
+    assert main(["--rejudge", "base", "--interval", "0"]) == 0
+    new = read_csv(tmp_path / "base-rejudged.csv")
+    assert [r["verdict"] for r in new] == ["LEAK", "LEAK"]
+    report = (tmp_path / "base-rejudged.md").read_text(encoding="utf-8")
+    assert "hints from 'base', judged again by small" in report
+    assert "| 1 | 1 | 0 | 0 | 1 / 1 (100%) | 0 |" in report
+    assert "Judging 2 saved hints again..." in capsys.readouterr().out

@@ -35,10 +35,11 @@ never quote it or copy any part of it.
 """
 
 LEVEL_INSTRUCTIONS = {
-    1: "Give a gentle nudge: point to the part of the query where the problem is, "
-       "as a question, without naming the fix.",
-    2: "Name the SQL concept the student needs and explain in one or two sentences "
-       "how it works, using the lesson sections.",
+    1: "Ask one or two short questions that point to the part of the query where "
+       "the problem is. Don't mention the correct column, keyword, operator or value.",
+    2: "Name the SQL concept the student needs and explain in general how it works, "
+       "with the lesson's example or another table, not the student's query. Don't "
+       "say which column, operator or value to use in their query.",
     3: "Say concretely what to change in the student's query (which clause, and "
        "what it should do instead), but still don't write the query.",
 }
